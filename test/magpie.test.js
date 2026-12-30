@@ -137,6 +137,32 @@ test('SMS accounts forward chat directly and map upstream quota errors to 429', 
   assert.deepEqual(calls, [chatURL, chatURL]);
 });
 
+test('maps upstream 434 free-quota exhaustion to 429 so the next provider is tried', async (t) => {
+  stubFetch(t, () => Response.json({
+    error: {
+      message: 'The free quota for this model has been exhausted or expired, and calls have been stopped. (request_id: req-434)',
+    },
+  }, { status: 434 }));
+  const { auth } = await plugin.server();
+  const loader = await auth.loader(async () => ACCOUNT);
+  const response = await loader.fetch(chatURL, chatRequest);
+  assert.equal(response.status, 429);
+  const body = await response.json();
+  assert.equal(body.error.type, 'insufficient_quota');
+  assert.equal(body.error.code, 'SCNET_FREE_CREDIT_EMPTY');
+});
+
+test('passes through non-quota 434 responses unchanged', async (t) => {
+  stubFetch(t, () => Response.json({
+    error: { message: 'Upstream request rejected for an unrelated reason' },
+  }, { status: 434 }));
+  const { auth } = await plugin.server();
+  const loader = await auth.loader(async () => ACCOUNT);
+  const response = await loader.fetch(chatURL, chatRequest);
+  assert.equal(response.status, 434);
+  assert.equal((await response.json()).error.message, 'Upstream request rejected for an unrelated reason');
+});
+
 test('usage reports the balance and check-in claims the daily reward once', async (t) => {
   let claimed = false;
   stubFetch(t, (url) => {
